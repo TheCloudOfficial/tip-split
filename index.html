@@ -197,7 +197,7 @@
   .btn.primary { background: var(--text); color: var(--ink); border-color: var(--text); box-shadow: none; }
   .btn:disabled { opacity: 0.4; }
   .btn.wide { width: 100%; }
-  .share-top { min-height: 40px; padding: 8px 12px; display: inline-flex; align-items: center; gap: 8px; font-size: 15px; }
+  .share-top { min-height: 44px; padding: 8px 12px; display: inline-flex; align-items: center; gap: 8px; font-size: 15px; }
   .ico { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
   .share-top .ico { color: var(--text-2); }
   .ico-inline { width: 17px; height: 17px; vertical-align: -3px; margin: 0 2px; }
@@ -225,6 +225,22 @@
     opacity: 0; pointer-events: none; transition: opacity 200ms var(--ease), transform 200ms var(--ease); z-index: 10;
   }
   .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .toast.has-action { display: flex; align-items: center; gap: 12px; padding: 0 4px 0 20px; min-height: 52px; white-space: nowrap; }
+  .toast.has-action.show { pointer-events: auto; }
+  .toast button { min-height: 44px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+  .toast button:active { background: rgba(13, 14, 13, 0.08); }
+
+  /* Touch: no double-tap delay on controls; instant press feedback (iOS shows :active once a touch listener exists) */
+  button, input, label { touch-action: manipulation; }
+  .seg button:active, .chip:active { background: var(--line-strong); transform: scale(0.98); }
+  .linkbtn:active { color: var(--text); }
+  .seg button, .chip { transition: background-color 120ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease), transform 120ms var(--ease); }
+
+  /* Reduced motion: keep the state change, drop the movement */
+  @media (prefers-reduced-motion: reduce) {
+    .step:active, .btn:active, .seg button:active, .chip:active { transform: none; }
+    .toast, .toast.show { transform: translate(-50%, 0); transition: opacity 160ms linear; }
+  }
   [hidden] { display: none !important; }
 
   /* Small phones (iPhone SE and similar) */
@@ -554,11 +570,17 @@
         if (clean !== hours.value) hours.value = clean;
         p.hours = clean; save(); render();
       });
-      hours.addEventListener('keydown', (e) => { if (e.key === 'Enter') hours.blur(); });
+      [name, hours, fixed].forEach((f) => { f.setAttribute('enterkeyhint', 'next'); f.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); nextField(f); } }); });
       moneyInput(fixed, () => p.fixed, (c) => { p.fixed = c; save(); render(); });
       wrap.appendChild(row);
     }
     $(role + 'NamesHead').hidden = n === 0;
+  }
+  // Keyboard "next" on a phone moves to the next person field; the last one closes the keyboard.
+  function nextField(input) {
+    const all = [...document.querySelectorAll('#namesWrap input')].filter((i) => i.offsetParent);
+    const n = all[all.indexOf(input) + 1];
+    if (n) n.focus(); else input.blur();
   }
   function rebuildRows() { ROLES.forEach((r) => { $(r + 'Names').innerHTML = ''; syncRows(r); }); }
 
@@ -744,16 +766,29 @@
   });
 
   $('newShift').addEventListener('click', () => {
+    const before = JSON.stringify(state);
     state.poolCents = null;
     ROLES.forEach((r) => state.people[r].forEach((p) => { p.hours = ''; p.fixed = null; }));
     save(); showPool(); rebuildRows(); render();
-    toast('Pool, hours and fixed amounts cleared');
-    pool.focus();
+    toast('Pool, hours and fixed amounts cleared', { label: 'Undo', run: () => {
+      state = JSON.parse(before); save(); showPool(); rebuildRows(); render(); toast('Restored');
+    } });
   });
 
   // ---------- sharing ----------
   const toastEl = $('toast'); let toastTimer;
-  function toast(msg) { toastEl.textContent = msg; toastEl.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1800); }
+  function toast(msg, action) {
+    toastEl.textContent = msg;
+    toastEl.classList.toggle('has-action', !!action);
+    if (action) {
+      const btn = el('button', null, action.label); btn.type = 'button';
+      btn.addEventListener('click', () => { hideToast(); action.run(); });
+      toastEl.appendChild(btn);
+    }
+    toastEl.classList.add('show'); clearTimeout(toastTimer);
+    toastTimer = setTimeout(hideToast, action ? 6000 : 1800);
+  }
+  function hideToast() { clearTimeout(toastTimer); toastEl.classList.remove('show'); }
 
   async function copy(text, okMsg) {
     try { await navigator.clipboard.writeText(text); toast(okMsg); return; } catch (e) {}
@@ -788,9 +823,28 @@
     if (svg) $('qrBox').innerHTML = svg;
     $('shareLink').hidden = !navigator.share;
     if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+    morphDialog(true);
   });
-  $('closeShare').addEventListener('click', () => dlg.close ? dlg.close() : dlg.removeAttribute('open'));
-  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+  // The share sheet grows out of the Share button and shrinks back into it. Interruptible: a new
+  // open or close starts from wherever the current animation is.
+  let dlgAnim = null;
+  function morphDialog(opening) {
+    if (!dlg.animate) { if (!opening) dlg.close(); return; }
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const d = dlg.getBoundingClientRect(), b = $('openShare').getBoundingClientRect();
+    dlg.style.transformOrigin = (b.left + b.width / 2 - d.left) + 'px ' + (b.top + b.height / 2 - d.top) + 'px';
+    const shut = reduce ? { opacity: 0 } : { opacity: 0, transform: 'scale(0.4)' };
+    const open = reduce ? { opacity: 1 } : { opacity: 1, transform: 'none' };
+    const from = dlgAnim ? getComputedStyle(dlg) : null;
+    const start = from ? { opacity: from.opacity, transform: from.transform === 'none' ? 'none' : from.transform } : (opening ? shut : open);
+    if (dlgAnim) dlgAnim.cancel();
+    dlgAnim = dlg.animate([start, opening ? open : shut], { duration: opening ? 280 : 200, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' });
+    dlgAnim.onfinish = () => { dlgAnim.cancel(); dlgAnim = null; if (!opening) dlg.close(); };
+  }
+  const closeDialog = () => { if (dlg.open) morphDialog(false); };
+  $('closeShare').addEventListener('click', closeDialog);
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) closeDialog(); });
+  dlg.addEventListener('cancel', (e) => { e.preventDefault(); closeDialog(); });
   $('shareLink').addEventListener('click', () => {
     const url = appUrl();
     share({ title: 'Tip Split', text: 'Tip split calculator. Open it, then add it to your Home Screen:', url }, url, 'Link copied');
@@ -825,6 +879,8 @@
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
   }
+
+  document.addEventListener('touchstart', () => {}, { passive: true }); // lets iOS Safari show :active press states
 
   // ---------- go ----------
   rebuildRows();
