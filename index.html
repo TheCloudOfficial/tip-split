@@ -147,7 +147,13 @@
   .person input::placeholder { color: var(--text-3); }
   .person-sub { display: flex; gap: 8px; margin: 8px 0 0 32px; }
   .mini { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-  .mini span { font-size: 13px; color: var(--text-3); font-weight: 500; }
+  .mini > span:first-child { font-size: 13px; color: var(--text-3); font-weight: 500; }
+  .affix { position: relative; display: block; }
+  .affix i { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font-style: normal; font-family: var(--mono); color: var(--text-3); pointer-events: none; }
+  .person .affix input { padding-left: 28px; }
+  .person .phours.missing { border-color: var(--warn); }
+  .rounding.neutral { color: var(--text-2); }
+  .payout .note.flag, .payout-foot .flag { color: var(--warn); }
   .mini input { font-family: var(--mono); font-variant-numeric: tabular-nums; font-weight: 500; }
   .mode-shares .hours-field { display: none; }
   .linkbtn { background: none; border: 0; color: var(--text-2); text-decoration: underline; text-underline-offset: 3px; padding: 12px 0 0; font-size: 15px; min-height: 44px; }
@@ -255,12 +261,12 @@
       <input id="pool" type="text" inputmode="numeric" autocomplete="off" autocorrect="off" spellcheck="false"
              enterkeyhint="done" placeholder="0.00" aria-describedby="poolHelp">
     </div>
-    <p class="help" id="poolHelp">Cents included, no decimal point needed: <span style="white-space:nowrap">1 2 0 0 5 0 = $1,200.50</span></p>
+    <p class="help" id="poolHelp">Cents included: <span style="white-space:nowrap">1 2 0 0 5 0 = $1,200.50</span></p>
   </section>
 
   <section class="card" aria-label="Staff and split rule">
     <div class="stepper">
-      <div class="stepper-label"><strong>Bartenders</strong><small>tap the number to type</small></div>
+      <div class="stepper-label"><strong>Bartenders</strong><small>tap to type</small></div>
       <div class="stepper-ctl">
         <button type="button" class="step" data-role="bt" data-delta="-1" aria-label="One fewer bartender">−</button>
         <input class="count" id="btCount" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-label="Number of bartenders">
@@ -268,7 +274,7 @@
       </div>
     </div>
     <div class="stepper">
-      <div class="stepper-label"><strong>Barbacks</strong><small>tap the number to type</small></div>
+      <div class="stepper-label"><strong>Barbacks</strong><small>tap to type</small></div>
       <div class="stepper-ctl">
         <button type="button" class="step" data-role="bb" data-delta="-1" aria-label="One fewer barback">−</button>
         <input class="count" id="bbCount" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-label="Number of barbacks">
@@ -316,7 +322,7 @@
     </div>
     <p class="help" id="peopleHelp">Names, hours, or a fixed amount for anyone.</p>
     <div id="namesWrap" hidden>
-      <p class="help"><b>Fixed $</b> means that person gets exactly that amount. The rest of the pool is split among everyone else.</p>
+      <p class="help"><b>Fixed $</b> means that person gets exactly that amount. The rest of the pool is split among everyone else. Cents included: <span style="white-space:nowrap">5 0 0 0 = $50.00</span></p>
       <h3 id="btNamesHead">Bartenders</h3>
       <div id="btNames"></div>
       <h3 id="bbNamesHead">Barbacks</h3>
@@ -503,6 +509,23 @@
   const pool = $('pool'), btCount = $('btCount'), bbCount = $('bbCount');
   const showPool = moneyInput(pool, () => state.poolCents, (c) => { state.poolCents = c; save(); render(); });
 
+  // When the pool entry is finished (keyboard Done/Enter, or tapping empty space), bring the two results
+  // into view. Skip it when the tap that ended the entry landed on another control, so nothing moves under the thumb.
+  let lastDown = { el: null, at: 0 };
+  document.addEventListener('pointerdown', (e) => { lastDown = { el: e.target, at: performance.now() }; }, true);
+  function revealResults() {
+    if (!last) return;
+    const top = $('rowBt').getBoundingClientRect().top, bottom = $('rowBb').getBoundingClientRect().bottom;
+    if (top >= 0 && bottom <= innerHeight) return;
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    scrollBy({ top: $('rowBt').closest('.card').getBoundingClientRect().top - 12, behavior: reduce ? 'auto' : 'smooth' });
+  }
+  pool.addEventListener('blur', () => {
+    const recent = performance.now() - lastDown.at < 400;
+    if (recent && lastDown.el && lastDown.el.closest && lastDown.el.closest('button, input, label, a, dialog')) return;
+    setTimeout(revealResults, 120); // let the on-screen keyboard close first
+  });
+
   function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
   function syncRows(role) {
@@ -519,7 +542,7 @@
           '<b class="ppay num"></b></div>' +
         '<div class="person-sub">' +
           '<label class="mini hours-field"><span>Hours</span><input class="phours" type="text" inputmode="decimal" autocomplete="off" placeholder="e.g. 6.5" maxlength="5"></label>' +
-          '<label class="mini"><span>Fixed $</span><input class="pfixed" type="text" inputmode="numeric" autocomplete="off" placeholder="optional"></label>' +
+          '<label class="mini"><span>Fixed $</span><span class="affix"><i aria-hidden="true">$</i><input class="pfixed" type="text" inputmode="numeric" autocomplete="off" placeholder="0.00"></span></label>' +
         '</div>';
       const name = row.querySelector('.pname'), hours = row.querySelector('.phours'), fixed = row.querySelector('.pfixed');
       name.placeholder = label; name.setAttribute('aria-label', label + ' name'); name.value = p.name;
@@ -599,12 +622,16 @@
     else if (c.overFixed) { msg = 'Fixed amounts add up to ' + fmt(c.fixedTot) + ', which is more than the ' + fmt(c.pool) + ' pool. Lower a fixed amount.'; bad = true; }
     else if (c.mode === 'hours' && c.W === 0 && c.fixedCount === 0) msg = "Type each person's hours below";
 
-    // per-person payout next to each row
+    // per-person payout next to each row; flag empty hours once a split is showing
     ROLES.forEach((role) => {
       const wrap = $(role + 'Names');
       for (let i = 0; i < wrap.children.length; i++) {
         const r = !msg && c.rows.find((x) => x.role === role && x.i === i);
         wrap.children[i].querySelector('.ppay').textContent = r ? fmt(r.pay) : '';
+        const h = wrap.children[i].querySelector('.phours');
+        const flag = !!(r && isMissing(r));
+        h.classList.toggle('missing', flag);
+        if (flag) h.setAttribute('aria-invalid', 'true'); else h.removeAttribute('aria-invalid');
       }
     });
 
@@ -628,18 +655,20 @@
       setDd('rPaid', 'of ' + fmt(c.pool), fmt(c.paid));
       const w = $('rWarn');
       w.hidden = !(c.mode === 'hours' && c.missing);
-      w.textContent = c.missing + (c.missing === 1 ? ' person has' : ' people have') + ' no hours typed in, so ' + 'they get' + ' $0.';
+      w.textContent = missingText(c);
       const rt = roundingText(c);
-      const rr = $('rRound'); rr.className = 'rounding ' + rt.cls; rr.textContent = rt.text;
+      const rr = $('rRound'); rr.className = 'rounding ' + (c.mode === 'hours' && c.missing && rt.cls === 'even' ? 'neutral' : rt.cls); rr.textContent = rt.text;
     }
     $('shareList').disabled = !last;
     renderPayout();
   }
 
   const today = () => new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+  function isMissing(r) { return state.mode === 'hours' && r.fixed == null && !r.hrs; }
+  function missingText(c) { return c.missing + (c.missing === 1 ? ' person has' : ' people have') + ' no hours entered and ' + (c.missing === 1 ? 'gets' : 'get') + ' $0'; }
   function rowNote(r) {
     if (r.fixed != null) return 'fixed';
-    if (last.mode === 'hours') return fmtHrs(r.hrs || 0) + ' hrs';
+    if (last.mode === 'hours') return r.hrs ? fmtHrs(r.hrs) + ' hrs' : 'no hours entered';
     return '';
   }
 
@@ -655,12 +684,14 @@
       const note = rowNote(r);
       const line = el('div', 'line');
       line.append(el('span', 'who', r.name), el('span', 'lead'), el('span', 'amt', fmt(r.pay)));
-      li.append(line, el('div', 'note', LABEL[r.role] + (note ? ' · ' + note : '')));
+      li.append(line, el('div', 'note' + (isMissing(r) ? ' flag' : ''), LABEL[r.role] + (note ? ' · ' + note : '')));
       list.appendChild(li);
     });
     const foot = $('pFoot'); foot.innerHTML = '';
     const d = el('div'); d.append('Total paid: '); d.appendChild(el('b', null, fmt(last.paid)));
-    foot.append(d, el('div', null, roundingText(last).text));
+    if (last.mode === 'hours' && last.missing) foot.append(d, el('div', 'flag', missingText(last)));
+    else foot.append(d);
+    foot.append(el('div', null, roundingText(last).text));
   }
 
   function payoutText() {
@@ -674,6 +705,7 @@
       lines.push('');
     });
     lines.push('Total paid: ' + fmt(c.paid));
+    if (c.mode === 'hours' && c.missing) lines.push(missingText(c));
     lines.push(roundingText(c).text);
     return lines.join('\n');
   }
@@ -742,6 +774,7 @@
 
   $('shareList').addEventListener('click', () => {
     if (!last) return;
+    if (last.mode === 'hours' && last.missing && !confirm(missingText(last) + '. Send anyway?')) return;
     const text = payoutText();
     share({ title: 'Tip payout', text }, text, 'Payout list copied');
   });
