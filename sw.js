@@ -1,6 +1,6 @@
 // Tip Split offline support: keeps a copy of the app on the phone.
 // If you change index.html, bump the version so phones pick up the new copy right away.
-const CACHE = 'tipsplit-v2';
+const CACHE = 'tipsplit-v3';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
